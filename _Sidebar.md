@@ -9,5 +9,7 @@
   - [[カーネル解析]]
   - [[CPUベースライン]]
 - [[制約と今後の課題]]
+- 解説
+  - [[中国剰余定理]]
 
 [リポジトリ](https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-schema-LT)
