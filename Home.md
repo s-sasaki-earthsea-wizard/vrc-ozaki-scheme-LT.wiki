@@ -1,4 +1,4 @@
-# vrc-ozaki-schema-LT 測定結果
+# vrc-ozaki-scheme-LT 測定結果
 
 GeForce RTX 5080 で、CUDA 13.4 の cuBLAS に入った **FP64 エミュレーション (Ozaki scheme)** が、
 倍精度の行列積と偏微分方程式の計算をどれだけ速くするか、精度は保たれるかを測った記録。

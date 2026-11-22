@@ -1,4 +1,4 @@
-**vrc-ozaki-schema-LT**
+**vrc-ozaki-scheme-LT**
 
 - [[Home]]
 - [[実験設計]]
@@ -12,4 +12,4 @@
 - 解説
   - [[中国剰余定理]]
 
-[リポジトリ](https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-schema-LT)
+[リポジトリ](https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-scheme-LT)
