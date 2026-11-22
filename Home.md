@@ -19,6 +19,7 @@ GeForce RTX 5080 で、CUDA 13.4 の cuBLAS に入った **FP64 エミュレー�
 | 精度 | Ozaki の誤差は 0.05〜1.9u。ネイティブ GPU (最大 86u)、Eigen (最大 25u)、OpenBLAS (最大 27u) のどれより小さい |
 | 実際に動いたカーネル | エミュレーション時は常に **Ozaki-II** (INT8 Tensor Core)。Ozaki-I は一度も選ばれなかった |
 | CUDA を上げただけの効果 | なし。CUDA 12.9 と 13.4 (エミュレーション off) は同じ速さ |
+| cuSOLVER (LU など) | math mode を API で指定すると、LU (連立一次方程式) が N = 12000 で **4.9 倍**。Cholesky は 1.0〜1.1 倍。cuBLAS の環境変数では切り替わらない ([[cuSOLVER]]) |
 
 u = 2⁻⁵³ (FP64 の単位丸め誤差)。誤差の定義は [[実験設計]] を参照。
 
@@ -32,6 +33,7 @@ u = 2⁻⁵³ (FP64 の単位丸め誤差)。誤差の定義は [[実験設計]]
 | [[入力の指数レンジ依存性]] | 行列要素の大きさのばらつき φ を変えたときの速度と精度 |
 | [[カーネル解析]] | Nsight Systems で見た、実際に動いた cuBLAS カーネル |
 | [[CPUベースライン]] | C++/Eigen と NumPy の実装、ハイブリッド CPU のスレッド掃引 |
+| [[cuSOLVER]] | LU・Cholesky・QR・固有値のエミュレーション。切り替え方、実際に動いたカーネル、cuBLAS の SYRK / TRSM |
 | [[制約と今後の課題]] | 測定の限界、注意点、次にやること |
 | [[中国剰余定理]] | Ozaki-II の「余りで計算して、あとで復元する」部分を、孫子算経の例題で 1 段ずつ解説 |
 
@@ -39,4 +41,5 @@ u = 2⁻⁵³ (FP64 の単位丸め誤差)。誤差の定義は [[実験設計]]
 
 - コードと生データ: リポジトリの `results/` (サイズ掃引) と `results-phi/` (φ 掃引)
 - この Wiki の数値は commit `3f68d05` (PR #2 `feature/cpp-eigen-benchmark`) 時点の JSON から生成した
+- [[cuSOLVER]] の数値だけは、commit `3ed6611` (`feature/slides-draft`) の `results-cusolver/` から作った (2026-11-22、ドライバ 595.99.02)
 - 各条件の詳細な表は `results/report.md`、カーネル集計は `results/nsys/kernels.md`
