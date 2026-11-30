@@ -180,6 +180,16 @@ GROOPS の密行列の演算は、[matrix.cpp][matrix-gemm] の薄い関数か�
 
 正規行列の条件数は確かめていない。
 
+### 正規方程式による条件数の二乗と、INT8 で買い戻す構図
+
+古典的な数値線形代数では、最小二乗法で正規方程式 `AᵀA x = Aᵀl` を作るのは条件数が二乗（`κ(AᵀA) = κ(A)²`）になるため悪手とされ、Householder QR や SVD が勧められる。
+しかし GPU の演算器から見ると、QR や SVD は列ごとの正規化・分岐・同期が多くて並列性を出しにくく、この問題では 1 か月分の計画行列（次数 120 で 91 GB）を一度に保持することも難しい。
+アークごとに `N += AᵢᵀAᵢ` を足し込み、ピボット選択のいらない Cholesky 分解で解く正規方程式は、計算の大半を分岐のない行列積に集約できるため GPU と相性が良い。
+
+同じ「正規方程式 + Cholesky」を GPU に載せる問題でも、InSAR の時系列逆解析（[MintPy PR #1490][mintpy-pr]、[TASTI 2026 ポスター][tasti-poster]、[先行 LT][insar-lt]）では計画行列が観測網の接続行列で素性が良く、条件数を二乗しても単精度（FP32、約 7 桁）の天井に届かないため、単精度のバッチ Cholesky でそのまま高速化できた。
+一方、衛星重力場決定では観測の桁数や `(R/r)^(l+1)` の減衰に加えて条件数の二乗が重なるため FP32 では破綻するが、そこを「32 bit よりさらに狭い INT8 Tensor Core 上の厳密な剰余演算（[[中国剰余定理]]）で FP64 の桁数を買い戻す」という逆転の構図になっている。
+GPU 向きの定式化を選んだことで失う有効桁数を、GPU の低精度演算器自身のエミュレーションで補う、という意味では一貫した路線にある。
+
 ## 見込み
 
 ### 入力にした手元の測定
@@ -232,6 +242,13 @@ NVBLAS は「動くか」を確かめる手段で、効果を出すには行列�
 - **内側次元が小さいと、エミュレーションはネイティブに戻る。**
   手元では、内側次元 256 以下で 1.00 倍だった (performant)。
   蓄積の形 (内側 約 3,240) はそれより大きいが、この形そのものは測っていない。
+- **要素のスケール差でも、黙ってネイティブ FP64 に戻るおそれがある。**
+  cuBLAS の固定小数点エミュレーションは、左の行列の行ごと・右の行列の列ごとにスケール因子を共有し、必要な仮数ビット数が上限を超えるとエラーを出さずにネイティブ FP64（`d884gemm`）へ切り替える ([cuBLAS 13.4.2 の文書][cublas-emu]、[[入力の指数レンジ依存性]])。
+  アークごとの蓄積 `N += AᵀA` 単体では、左の `Aᵀ` の行も右の `A` の列も未知数に対応するため、次数による `(R/r)^(l+1)` の大きさの違い自体は行・列ごとのスケール因子に吸収され、同じ列のなかでの観測重みのばらつきや極域ギャップ・アーク固有パラメータのゼロ塊がスライス数やフォールバックに効く。
+  一方、複数の次数が同じ 2,048 ブロックに入る後段の消去・求解（ブロック Cholesky の `dtrsm` や非対角更新の `dgemm`）では、内側次元に異なる次数の行が並ぶため、次数間の桁の違いがそのまま現れる（手元でも三重対角行列の密 `getrf` では約 8 割が `d884gemm` に戻った、[[ADIのソルバ比較]]）。
+  NVBLAS を挟む段階 2 では、「NVBLAS が失敗して黙って CPU の `dgemm_` に戻る経路」と「GPU に届いたあと cuBLAS が黙ってネイティブ FP64 に戻る経路」の二段構えになるため、壁時計の時間と NVBLAS のログだけでなく、Nsight Systems で INT8 Tensor Core（`biu_mma`）と `d884gemm` の時間比率を確かめる必要がある ([[カーネル解析]])。
+  実測でスライス数の増加やフォールバックが起きた場合は、積を取る前に `A` の各列を列ノルムに近い 2 のべき乗（`ldexp`）で割ってから正規方程式を組み、解いたあとに解と共分散へ戻す対角スケーリングが対策になる。
+  2 のべき乗なら仮数部を 1 ビットも汚さずに指数部のばらつきだけを縮められる。
 - **GROOPS は MPI で並列化されている。**
   アークのループは MPI のプロセスに配られる ([normalsBuildShortTimeStaticLongTime.cpp L147-L162][acc-loop])。
   1 枚の GPU を複数のプロセスで分け合う形になり、その扱いは検討していない。
@@ -311,6 +328,7 @@ NVBLAS は「動くか」を確かめる手段で、効果を出すには行列�
 - 正規行列のブロックの実際の分かれ方。
   重力場の係数が 2,048 ごとに分かれると置いた。
 - 正規行列の条件数。
+- 実データの計画行列 `A` や正規行列 `N` の要素のばらつきで、スライス数の増加やネイティブ FP64 へのフォールバックが起きるかどうか。
 - NVBLAS を通した `dsyrk_` と `dtrsm_` が、エミュレーションで動くかどうか。
 - NVBLAS が β = 1 の呼び出しで `C` を送るかどうか。
 - 衛星の高度 (490 km と置いた) と、range rate の標準偏差の単位。
@@ -362,3 +380,7 @@ NVBLAS は「動くか」を確かめる手段で、効果を出すには行列�
 [res-cusolver]: https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-scheme-LT/blob/6da29a200d58d6eff65325cb22f042aa94071f17/results-cusolver/report.md
 [res-readme]: https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-scheme-LT/blob/7bd627d80f994d4d8cc630b23c9de9698ac03db3/README.md?plain=1#L142-L166
 [res-blas3]: https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-scheme-LT/blob/6da29a200d58d6eff65325cb22f042aa94071f17/src/benchmark_blas3.py#L30-L49
+[mintpy-pr]: https://github.com/insarlab/MintPy/pull/1490
+[tasti-poster]: https://github.com/s-sasaki-earthsea-wizard/tasti2026-poster/blob/20b1a09e38bdaf6cfda4e71fe683d7c3285b38cc/poster.tex
+[insar-lt]: https://github.com/s-sasaki-earthsea-wizard/vrc-insar-batched-cholesky-LT/blob/0d86ebe679035df54dcf4ef8d5c776975a7116cb/slides-jp/index.html
+[cublas-emu]: https://docs.nvidia.com/cuda/archive/13.4.2/cublas/index.html#floating-point-emulation
