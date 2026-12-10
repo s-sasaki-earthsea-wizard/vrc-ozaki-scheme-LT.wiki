@@ -15,5 +15,6 @@
   - [[GROOPSの衛星重力場決定]]
 - 解説
   - [[中国剰余定理]]
+  - [[テスト行列の式]]
 
 [リポジトリ](https://github.com/s-sasaki-earthsea-wizard/vrc-ozaki-scheme-LT)
